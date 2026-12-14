@@ -16,6 +16,7 @@
     <!-- CSS -->
     <link rel="stylesheet" href="/css/sistema.css" />
     <link rel="stylesheet" href="/css/materias.css" />
+    <link rel="stylesheet" href="/css/responsivo.css" />
     <link rel="stylesheet" href="/css/tema-escuro.css" />
 
     <!-- Aplica o modo escuro antes de desenhar a página (evita piscar branco ao recarregar) -->
@@ -29,13 +30,31 @@
 </head>
 <body>
 
+    <!-- ===== BARRA DO TOPO (só no celular) ===== -->
+    <header class="topo-mobile">
+        <button type="button" class="botao-menu" id="botaoMenu"
+            aria-label="Abrir menu" aria-expanded="false" aria-controls="menuLateral">
+            <i class="fa-solid fa-bars"></i>
+        </button>
+        <div class="topo-mobile-logo">
+            <i class="fa-solid fa-brain"></i>
+            <span>StudyMind</span>
+        </div>
+    </header>
+
+    <!-- Fundo escuro atrás do menu aberto no celular (tocar nele fecha o menu) -->
+    <div class="menu-fundo" id="menuFundo" hidden></div>
+
     <!-- ===== SIDEBAR ===== -->
-    <aside class="sidebar">
+    <aside class="sidebar" id="menuLateral">
 
         <!-- LOGO -->
         <div class="logo">
             <i class="fa-solid fa-brain"></i>
             <span>StudyMind</span>
+            <button type="button" class="fechar-menu" id="fecharMenu" aria-label="Fechar menu">
+                <i class="fa-solid fa-xmark"></i>
+            </button>
         </div>
 
         <!-- MENU PRINCIPAL -->
@@ -362,5 +381,6 @@
     <script src="/js/guias.js"></script>
     <script src="/js/dashboard.js"></script>
     <script src="/js/tema.js"></script>
+    <script src="/js/menu-mobile.js"></script>
 </body>
 </html>

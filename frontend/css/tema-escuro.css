@@ -52,6 +52,17 @@
     border-right: 1px solid var(--borda);
 }
 
+/* Barra do topo no celular */
+[data-theme="dark"] .topo-mobile {
+    background: linear-gradient(90deg, #2c1d48, #22163b);
+    border-bottom: 1px solid var(--borda);
+    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.4);
+}
+
+[data-theme="dark"] .menu-fundo {
+    background: rgba(0, 0, 0, 0.6);
+}
+
 [data-theme="dark"] .menu a.ativo,
 [data-theme="dark"] .menu a.ativo:hover {
     background: rgba(199, 125, 255, 0.22);

@@ -431,3 +431,126 @@ body {
         transform: none;
     }
 }
+
+/* =========================
+   TELAS MENORES (TABLET E CELULAR)
+========================= */
+
+/* O cartão nunca passa da largura da coluna */
+.login-box {
+    box-sizing: border-box;
+    max-width: calc(100% - 32px);
+}
+
+/* Tablet: a parte roxa fica mais enxuta */
+@media (max-width: 1100px) {
+    .left-side {
+        padding: 40px 24px;
+    }
+
+    .beneficios {
+        flex-direction: column;
+        align-items: flex-start;
+        width: auto;
+    }
+
+    .separador {
+        display: none;
+    }
+}
+
+/* Celular: uma coluna só, com rolagem normal da página */
+@media (max-width: 860px) {
+    html,
+    body {
+        height: auto;
+        overflow: auto;
+    }
+
+    .login-container {
+        flex-direction: column;
+        height: auto;
+        min-height: 100vh;
+        min-height: 100dvh;
+        overflow: visible;
+    }
+
+    /* A parte roxa vira um cabeçalho compacto */
+    .left-side {
+        width: 100%;
+        min-height: 0;
+        padding: 28px 20px 56px;
+        gap: 2px;
+    }
+
+    /* O título usa a margem grande dos títulos de cartão; aqui ela some */
+    .left-side .titulo {
+        font-size: 30px;
+        margin: 0 0 6px;
+    }
+
+    .titulo i {
+        font-size: 26px;
+        margin-right: 8px;
+    }
+
+    .sub {
+        font-size: 16px;
+    }
+
+    .destaque {
+        font-size: 24px;
+    }
+
+    .imagem,
+    .beneficios {
+        display: none;
+    }
+
+    /* O formulário sobe um pouco por cima do cabeçalho, como um cartão */
+    .right-side {
+        position: relative;
+        z-index: 1; /* o cartão fica por cima da parte roxa */
+        width: 100%;
+        height: auto;
+        min-height: 0;
+        flex: 1;
+        overflow: visible;
+        padding: 0 16px 32px;
+        align-items: flex-start;
+        background: linear-gradient(160deg, #f6efff, #ead9fb);
+    }
+
+    .right-side > .login-box {
+        width: 100%;
+        max-width: 500px;
+        margin: -32px auto 0;
+        padding: 28px 22px;
+        background: white; /* sólido, para o roxo não aparecer por trás */
+    }
+
+    .login-box h1 {
+        font-size: 28px;
+        margin-bottom: 24px;
+    }
+
+    .texto-apoio {
+        margin: -12px 0 22px;
+    }
+
+    /* Campos com 16px: assim o iPhone não dá zoom ao tocar */
+    .login-container input {
+        font-size: 16px;
+        padding: 14px;
+        margin-bottom: 18px;
+    }
+
+    .login-container input.campo-codigo {
+        font-size: 22px;
+        letter-spacing: 6px;
+    }
+
+    .btn:hover {
+        transform: none;
+    }
+}
