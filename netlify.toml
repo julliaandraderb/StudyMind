@@ -1,0 +1,7 @@
+# Configuração do site no Netlify.
+# O Netlify entrega os arquivos da pasta frontend (CSS, JS, imagens) e repassa
+# todo o resto (login, páginas, dashboard, chat...) para o servidor Python no Render.
+# O endereço do Render vem da variável BACKEND_URL, definida no painel do Netlify.
+[build]
+  publish = "frontend"
+  command = "bash netlify-build.sh"

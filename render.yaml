@@ -1,0 +1,32 @@
+# Configuração do servidor Python (Flask) no Render.
+# No Render: New → Blueprint → escolha este repositório. Ele lê este arquivo.
+# As senhas (sync: false) são preenchidas no painel do Render, nunca aqui.
+services:
+  - type: web
+    name: studymind
+    runtime: python
+    plan: free
+    buildCommand: pip install -r requirements.txt
+    # 1 processo com 4 linhas de execução: o contador de tentativas do código de
+    # recuperação de senha fica na memória e precisa ser o mesmo para todos
+    startCommand: gunicorn --chdir backend study:app --bind 0.0.0.0:$PORT --workers 1 --threads 4 --timeout 120
+    healthCheckPath: /saude
+    envVars:
+      - key: PYTHON_VERSION
+        value: "3.12.8"
+      - key: DATABASE_URL       # endereço do banco no Supabase
+        sync: false
+      - key: SITE_URL           # endereço do site no Netlify, ex.: https://studymind.netlify.app
+        sync: false
+      - key: SECRET_KEY
+        generateValue: true
+      - key: GROQ_API_KEY
+        sync: false
+      - key: SMTP_USUARIO
+        sync: false
+      - key: SMTP_SENHA
+        sync: false
+      - key: GOOGLE_CLIENT_ID
+        sync: false
+      - key: GOOGLE_CLIENT_SECRET
+        sync: false

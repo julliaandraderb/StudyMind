@@ -12,3 +12,6 @@ __pycache__/
 # Configurações pessoais do editor e do Claude Code
 .vscode/
 .claude/settings.local.json
+
+# Gerado automaticamente pelo Netlify (netlify-build.sh)
+frontend/_redirects

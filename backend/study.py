@@ -1,4 +1,5 @@
 from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
 import os
 import json
 import urllib.request
@@ -13,11 +14,16 @@ from werkzeug.security import generate_password_hash, check_password_hash
 from werkzeug.middleware.proxy_fix import ProxyFix
 import pymysql
 
+try:
+    # Biblioteca do PostgreSQL (banco do Supabase). Só é necessária no modo nuvem.
+    import psycopg
+except ImportError:
+    psycopg = None
+
 app = Flask(__name__)
 
-# Quando o site é aberto pelo link público (Cloudflare Tunnel), o túnel avisa que o
-# endereço original era https://...trycloudflare.com. O ProxyFix faz o Flask usar esse endereço
-# (importante para o retorno do login com Google).
+# Quando o site é aberto por um link público (Netlify, Cloudflare Tunnel...), quem está na
+# frente avisa qual era o endereço original. O ProxyFix faz o Flask usar esse endereço.
 app.wsgi_app = ProxyFix(app.wsgi_app, x_proto=1, x_host=1)
 
 
@@ -67,6 +73,13 @@ carregar_env()
 # Chave que assina a sessão do login: vem do .env para não ficar exposta no git
 app.secret_key = os.getenv("SECRET_KEY") or "chave-de-desenvolvimento-troque-no-env"
 
+# Endereço público do site na nuvem (ex.: https://studymind.netlify.app). Vazio no computador.
+SITE_URL = os.getenv("SITE_URL", "").strip()
+
+# No site publicado (https), o cookie do login só trafega por conexão segura
+if SITE_URL.startswith("https://"):
+    app.config.update(SESSION_COOKIE_SECURE=True, SESSION_COOKIE_SAMESITE="Lax")
+
 FRONTEND_DIR = os.path.join(BASE_DIR, "..", "frontend")
 
 HTML_DIR = os.path.join(FRONTEND_DIR, "html")
@@ -76,21 +89,41 @@ HTML_DIR = os.path.join(FRONTEND_DIR, "html")
 # CONEXÃO COM O BANCO
 # ==============================
 
-if os.getenv("DB_PASSWORD") in (None, "", "COLOQUE_SUA_SENHA_AQUI"):
+# Dois jeitos de rodar:
+#   - DATABASE_URL preenchida (ex.: Supabase): usa PostgreSQL na nuvem.
+#   - Sem DATABASE_URL: usa o MySQL do computador (banco StudyMind, usuário root).
+DATABASE_URL = os.getenv("DATABASE_URL", "").strip()
+USANDO_POSTGRES = bool(DATABASE_URL)
+
+if USANDO_POSTGRES and psycopg is None:
+    raise RuntimeError("DATABASE_URL está preenchida, mas falta instalar: pip install -r requirements.txt")
+
+if not USANDO_POSTGRES and os.getenv("DB_PASSWORD") in (None, "", "COLOQUE_SUA_SENHA_AQUI"):
     print("AVISO: coloque a senha do MySQL no arquivo backend/.env (linha DB_PASSWORD=...).")
 
+# Erros de "não consegui conectar" e de "valor repetido" nos dois bancos
+ERROS_CONEXAO = (pymysql.err.OperationalError,) + ((psycopg.OperationalError,) if psycopg else ())
+ERROS_DUPLICADO = (pymysql.err.IntegrityError,) + ((psycopg.IntegrityError,) if psycopg else ())
+ERROS_BANCO = (pymysql.err.MySQLError,) + ((psycopg.Error,) if psycopg else ())
 
-@app.errorhandler(pymysql.err.OperationalError)
+
 def erro_banco(erro):
-    # Ex.: senha errada (1045) ou MySQL desligado (2003): responde em JSON para a tela mostrar a mensagem
+    # Ex.: senha errada ou banco desligado: responde em JSON para a tela mostrar a mensagem
     print("ERRO NO BANCO:", erro)
     return jsonify({
         "sucesso": False,
-        "mensagem": "Não foi possível conectar ao banco de dados. Verifique a DB_PASSWORD e se o MySQL está rodando."
+        "mensagem": "Não foi possível conectar ao banco de dados. Verifique as configurações do banco no .env."
     }), 500
 
 
+for _classe_erro in ERROS_CONEXAO:
+    app.register_error_handler(_classe_erro, erro_banco)
+
+
 def conectar_banco():
+    if USANDO_POSTGRES:
+        # prepare_threshold=None: o "pooler" do Supabase não aceita comandos preparados
+        return psycopg.connect(DATABASE_URL, connect_timeout=10, prepare_threshold=None)
 
     return pymysql.connect(
         host="localhost",
@@ -98,6 +131,37 @@ def conectar_banco():
         password=os.getenv("DB_PASSWORD"),
         database="StudyMind"
     )
+
+
+def inserir(cursor, sql, parametros):
+    # Faz um INSERT e devolve o id da linha criada (o jeito muda entre MySQL e PostgreSQL)
+    if USANDO_POSTGRES:
+        cursor.execute(sql + " RETURNING id", parametros)
+        return cursor.fetchone()[0]
+    cursor.execute(sql, parametros)
+    return cursor.lastrowid
+
+
+# ==============================
+# DATA E HORA (HORÁRIO DE BRASÍLIA)
+# ==============================
+# Os servidores na nuvem usam outro fuso. Para o "hoje" do painel virar à meia-noite
+# do Brasil, todas as datas são calculadas aqui, no horário de Brasília.
+
+FUSO_HORARIO = ZoneInfo(os.getenv("FUSO_HORARIO", "America/Sao_Paulo"))
+
+
+def agora():
+    return datetime.now(FUSO_HORARIO).replace(tzinfo=None)
+
+
+def inicio_de_hoje():
+    return agora().replace(hour=0, minute=0, second=0, microsecond=0)
+
+
+# Conta quantas questões foram acertadas. Funciona nos dois bancos
+# (no MySQL "acertou" é 0/1; no PostgreSQL é verdadeiro/falso).
+SOMA_ACERTOS = "SUM(CASE WHEN acertou THEN 1 ELSE 0 END)"
 
 
 # ==============================
@@ -124,6 +188,17 @@ def conferir_conta_da_sessao():
         session.clear()
         if request.path == "/sistema":
             return redirect("/")
+
+
+# ==============================
+# SAÚDE DO SERVIDOR
+# ==============================
+# O Render (e serviços que mantêm o site acordado) acessam esta rota
+# para saber se o servidor está no ar.
+
+@app.route("/saude")
+def saude():
+    return jsonify({"ok": True})
 
 
 # ==============================
@@ -270,14 +345,14 @@ def cadastrar():
             }), 409
 
         # A senha é salva embaralhada (hash): nem quem abre o banco consegue ler
-        cursor.execute(
+        usuario_id = inserir(
+            cursor,
             "INSERT INTO login (nome, email, senha) VALUES (%s, %s, %s)",
             (nome, email, generate_password_hash(senha))
         )
         conn.commit()
-        usuario_id = cursor.lastrowid
 
-    except pymysql.err.IntegrityError:
+    except ERROS_DUPLICADO:
         # Dois cadastros ao mesmo tempo com o mesmo email (a coluna email é UNIQUE)
         return jsonify({"sucesso": False, "mensagem": "Esse email já está cadastrado."}), 409
     finally:
@@ -352,13 +427,13 @@ def adicionar_dever():
     cursor = conn.cursor()
 
     try:
-        cursor.execute(
+        novo_id = inserir(
+            cursor,
             "INSERT INTO deveres (usuario_id, obrigacoes) VALUES (%s, %s)",
             (session["usuario_id"], obrigacoes)
         )
         conn.commit()
-        novo_id = cursor.lastrowid
-    except pymysql.err.IntegrityError:
+    except ERROS_DUPLICADO:
         # Cada conta não pode ter duas tarefas com o mesmo nome
         return jsonify({"sucesso": False, "mensagem": "Essa tarefa já existe!"}), 409
     finally:
@@ -426,8 +501,8 @@ def registrar_resposta():
     cursor = conn.cursor()
 
     cursor.execute(
-        "INSERT INTO resultados_questoes (usuario_id, materia, acertou) VALUES (%s, %s, %s)",
-        (usuario_id, materia, acertou)
+        "INSERT INTO resultados_questoes (usuario_id, materia, acertou, data_resposta) VALUES (%s, %s, %s, %s)",
+        (usuario_id, materia, bool(acertou), agora())
     )
 
     conn.commit()
@@ -450,12 +525,12 @@ def progresso():
     cursor = conn.cursor()
 
     cursor.execute(
-        "SELECT materia, COUNT(*) AS total, SUM(acertou = 1) AS acertos "
+        f"SELECT materia, COUNT(*) AS total, {SOMA_ACERTOS} AS acertos "
         "FROM resultados_questoes "
         "WHERE usuario_id = %s "
-        "AND data_resposta >= NOW() - INTERVAL 7 DAY "
+        "AND data_resposta >= %s "
         "GROUP BY materia",
-        (usuario_id,)
+        (usuario_id, agora() - timedelta(days=7))
     )
 
     resultados = cursor.fetchall()
@@ -486,12 +561,12 @@ def progresso():
 
     # Média do dia: média do progresso de cada matéria respondida hoje
     cursor.execute(
-        "SELECT materia, COUNT(*) AS total, SUM(acertou = 1) AS acertos "
+        f"SELECT materia, COUNT(*) AS total, {SOMA_ACERTOS} AS acertos "
         "FROM resultados_questoes "
         "WHERE usuario_id = %s "
-        "AND DATE(data_resposta) = CURDATE() "
+        "AND data_resposta >= %s "
         "GROUP BY materia",
-        (usuario_id,)
+        (usuario_id, inicio_de_hoje())
     )
 
     porcentagens_hoje = [
@@ -533,6 +608,10 @@ def indice_existe(cursor, tabela, indice):
 
 
 def atualizar_banco():
+    # Só para bancos MySQL antigos. No PostgreSQL as tabelas já são criadas
+    # completas pelo arquivo database/studymind-postgres.sql.
+    if USANDO_POSTGRES:
+        return
     try:
         conn = conectar_banco()
         cursor = conn.cursor()
@@ -625,7 +704,9 @@ MINIMO_PARA_AVALIAR = 3         # precisa de pelo menos 3 questões para julgar 
 
 
 def criar_tabela_flashcards():
-    # Cria a tabela dos flashcards revisados, se ainda não existir
+    # Cria a tabela dos flashcards revisados, se ainda não existir (só MySQL antigo)
+    if USANDO_POSTGRES:
+        return
     try:
         conn = conectar_banco()
         cursor = conn.cursor()
@@ -656,7 +737,7 @@ def porcentagem(acertos, total):
 
 def calcular_sequencias(dias_estudados):
     # Sequência atual: dias seguidos com estudo até hoje (ou até ontem, se hoje ainda não estudou)
-    hoje = datetime.now().date()
+    hoje = agora().date()
     dia = hoje if hoje in dias_estudados else hoje - timedelta(days=1)
     atual = 0
     while dia in dias_estudados:
@@ -692,8 +773,8 @@ def registrar_flashcard():
     conn = conectar_banco()
     cursor = conn.cursor()
     cursor.execute(
-        "INSERT INTO flashcards_revisados (usuario_id, cartao, materia, sabia) VALUES (%s, %s, %s, %s)",
-        (usuario_id, cartao, materia, bool(sabia))
+        "INSERT INTO flashcards_revisados (usuario_id, cartao, materia, sabia, data_revisao) VALUES (%s, %s, %s, %s, %s)",
+        (usuario_id, cartao, materia, bool(sabia), agora())
     )
     conn.commit()
     cursor.close()
@@ -711,20 +792,28 @@ def dashboard():
     conn = conectar_banco()
     cursor = conn.cursor()
 
-    def contar(sql):
-        cursor.execute(sql, (usuario_id,))
+    def contar(sql, *datas):
+        cursor.execute(sql, (usuario_id, *datas))
         total, acertos = cursor.fetchone()
         return int(total or 0), int(acertos or 0)
 
+    # Datas de referência, no horário de Brasília
+    momento = agora()
+    hoje = inicio_de_hoje()
+    ontem = hoje - timedelta(days=1)
+    sete_dias_atras = momento - timedelta(days=7)
+    quatorze_dias_atras = momento - timedelta(days=14)
+
     # Desempenho: últimos 7 dias comparado com os 7 dias anteriores
     total_semana, acertos_semana = contar(
-        "SELECT COUNT(*), SUM(acertou = 1) FROM resultados_questoes "
-        "WHERE usuario_id = %s AND data_resposta >= NOW() - INTERVAL 7 DAY"
+        f"SELECT COUNT(*), {SOMA_ACERTOS} FROM resultados_questoes "
+        "WHERE usuario_id = %s AND data_resposta >= %s",
+        sete_dias_atras
     )
     total_antes, acertos_antes = contar(
-        "SELECT COUNT(*), SUM(acertou = 1) FROM resultados_questoes "
-        "WHERE usuario_id = %s AND data_resposta >= NOW() - INTERVAL 14 DAY "
-        "AND data_resposta < NOW() - INTERVAL 7 DAY"
+        f"SELECT COUNT(*), {SOMA_ACERTOS} FROM resultados_questoes "
+        "WHERE usuario_id = %s AND data_resposta >= %s AND data_resposta < %s",
+        quatorze_dias_atras, sete_dias_atras
     )
     desempenho = porcentagem(acertos_semana, total_semana)
     variacao = (
@@ -734,12 +823,14 @@ def dashboard():
 
     # Questões e flashcards de hoje
     questoes_hoje, acertos_hoje = contar(
-        "SELECT COUNT(*), SUM(acertou = 1) FROM resultados_questoes "
-        "WHERE usuario_id = %s AND DATE(data_resposta) = CURDATE()"
+        f"SELECT COUNT(*), {SOMA_ACERTOS} FROM resultados_questoes "
+        "WHERE usuario_id = %s AND data_resposta >= %s",
+        hoje
     )
     flashcards_hoje, flashcards_sabia = contar(
-        "SELECT COUNT(DISTINCT cartao), COUNT(DISTINCT CASE WHEN sabia = 1 THEN cartao END) "
-        "FROM flashcards_revisados WHERE usuario_id = %s AND DATE(data_revisao) = CURDATE()"
+        "SELECT COUNT(DISTINCT cartao), COUNT(DISTINCT CASE WHEN sabia THEN cartao END) "
+        "FROM flashcards_revisados WHERE usuario_id = %s AND data_revisao >= %s",
+        hoje
     )
 
     # Dias em que a pessoa estudou (respondeu questão ou revisou flashcard)
@@ -756,9 +847,9 @@ def dashboard():
     erros_recentes = {}
     cursor.execute(
         "SELECT materia, COUNT(*) FROM resultados_questoes "
-        "WHERE usuario_id = %s AND acertou = 0 AND data_resposta >= CURDATE() - INTERVAL 1 DAY "
+        "WHERE usuario_id = %s AND NOT acertou AND data_resposta >= %s "
         "GROUP BY materia",
-        (usuario_id,)
+        (usuario_id, ontem)
     )
     for materia, quantidade in cursor.fetchall():
         erros_recentes[materia] = {"materia": materia, "questoes": int(quantidade), "flashcards": 0}
@@ -767,9 +858,9 @@ def dashboard():
         "SELECT f.materia, COUNT(*) FROM flashcards_revisados f "
         "JOIN (SELECT cartao, MAX(id) AS ultimo FROM flashcards_revisados "
         "      WHERE usuario_id = %s GROUP BY cartao) u ON f.id = u.ultimo "
-        "WHERE f.sabia = 0 AND f.data_revisao >= CURDATE() - INTERVAL 1 DAY "
+        "WHERE NOT f.sabia AND f.data_revisao >= %s "
         "GROUP BY f.materia",
-        (usuario_id,)
+        (usuario_id, ontem)
     )
     for materia, quantidade in cursor.fetchall():
         item = erros_recentes.setdefault(materia, {"materia": materia, "questoes": 0, "flashcards": 0})
@@ -777,10 +868,10 @@ def dashboard():
 
     # Desempenho por matéria nos últimos 14 dias + acerto nas últimas 10 questões de cada uma
     cursor.execute(
-        "SELECT materia, COUNT(*), SUM(acertou = 1) FROM resultados_questoes "
-        "WHERE usuario_id = %s AND data_resposta >= NOW() - INTERVAL 14 DAY "
+        f"SELECT materia, COUNT(*), {SOMA_ACERTOS} FROM resultados_questoes "
+        "WHERE usuario_id = %s AND data_resposta >= %s "
         "GROUP BY materia",
-        (usuario_id,)
+        (usuario_id, quatorze_dias_atras)
     )
     materias = []
     for materia, total, acertos in cursor.fetchall():
@@ -1033,13 +1124,13 @@ def solicitar_recuperacao():
         if not usuario:
             return jsonify({"sucesso": False, "mensagem": "Email não encontrado!"}), 404
 
-        agora = datetime.now()
+        momento_atual = agora()
 
         # Evita mandar vários e-mails seguidos: espera 1 minuto entre um pedido e outro.
         # Um código criado há menos de 1 minuto ainda tem mais de (validade - 1 min) pela frente.
-        limite = agora + timedelta(minutes=MINUTOS_VALIDADE_CODIGO, seconds=-SEGUNDOS_ENTRE_ENVIOS)
+        limite = momento_atual + timedelta(minutes=MINUTOS_VALIDADE_CODIGO, seconds=-SEGUNDOS_ENTRE_ENVIOS)
         cursor.execute(
-            "SELECT id FROM recuperacao_senha WHERE usuario_id = %s AND usado = 0 AND expiracao > %s",
+            "SELECT id FROM recuperacao_senha WHERE usuario_id = %s AND usado = FALSE AND expiracao > %s",
             (usuario[0], limite)
         )
         if cursor.fetchone():
@@ -1049,14 +1140,14 @@ def solicitar_recuperacao():
             }), 429
 
         codigo = str(secrets.randbelow(900000) + 100000)
-        expiracao = agora + timedelta(minutes=MINUTOS_VALIDADE_CODIGO)
+        expiracao = momento_atual + timedelta(minutes=MINUTOS_VALIDADE_CODIGO)
 
         # Envia primeiro: se o e-mail falhar, não fica um código "fantasma" no banco
         enviar_email_codigo(email, codigo)
 
         # Códigos antigos deixam de valer: só o último enviado funciona
         cursor.execute(
-            "UPDATE recuperacao_senha SET usado = 1 WHERE usuario_id = %s AND usado = 0",
+            "UPDATE recuperacao_senha SET usado = TRUE WHERE usuario_id = %s AND usado = FALSE",
             (usuario[0],)
         )
         cursor.execute(
@@ -1109,10 +1200,10 @@ def redefinir_senha():
             SELECT r.id, r.codigo, r.usuario_id
             FROM recuperacao_senha r
             JOIN login l ON l.id = r.usuario_id
-            WHERE l.email = %s AND r.usado = 0 AND r.expiracao > %s
+            WHERE l.email = %s AND r.usado = FALSE AND r.expiracao > %s
             ORDER BY r.id DESC
             LIMIT 1
-        """, (email, datetime.now()))
+        """, (email, agora()))
         pedido = cursor.fetchone()
 
         if not pedido:
@@ -1128,7 +1219,7 @@ def redefinir_senha():
 
             # Depois de várias tentativas erradas, o código é cancelado
             if tentativas_codigo[pedido_id] >= MAX_TENTATIVAS_CODIGO:
-                cursor.execute("UPDATE recuperacao_senha SET usado = 1 WHERE id = %s", (pedido_id,))
+                cursor.execute("UPDATE recuperacao_senha SET usado = TRUE WHERE id = %s", (pedido_id,))
                 conexao.commit()
                 tentativas_codigo.pop(pedido_id, None)
                 return jsonify({
@@ -1144,7 +1235,7 @@ def redefinir_senha():
 
         # A nova senha é salva embaralhada (hash)
         cursor.execute("UPDATE login SET senha = %s WHERE id = %s", (generate_password_hash(nova_senha), usuario_id))
-        cursor.execute("UPDATE recuperacao_senha SET usado = 1 WHERE id = %s", (pedido_id,))
+        cursor.execute("UPDATE recuperacao_senha SET usado = TRUE WHERE id = %s", (pedido_id,))
         conexao.commit()
         tentativas_codigo.pop(pedido_id, None)
 
@@ -1168,8 +1259,11 @@ GOOGLE_CLIENT_SECRET = os.getenv("GOOGLE_CLIENT_SECRET", "").strip()
 
 
 def endereco_retorno_google():
-    # Precisa ser exatamente um dos endereços cadastrados no Google Cloud
-    return request.host_url.rstrip("/") + "/login/google/callback"
+    # Precisa ser exatamente um dos endereços cadastrados no Google Cloud.
+    # Na nuvem, SITE_URL é o endereço público (ex.: https://studymind.netlify.app),
+    # porque o servidor do Render fica "escondido" atrás do Netlify.
+    base = SITE_URL or request.host_url
+    return base.rstrip("/") + "/login/google/callback"
 
 
 def voltar_para_login(erro):
@@ -1269,12 +1363,12 @@ def login_google_retorno():
         else:
             # Conta nova: recebe uma senha aleatória que ninguém sabe.
             # Se a pessoa quiser entrar com senha depois, usa o "Esqueceu sua senha?".
-            cursor.execute(
+            usuario_id = inserir(
+                cursor,
                 "INSERT INTO login (nome, email, senha) VALUES (%s, %s, %s)",
                 (nome_google or None, email, generate_password_hash(secrets.token_urlsafe(32)))
             )
             conexao.commit()
-            usuario_id = cursor.lastrowid
     finally:
         cursor.close()
         conexao.close()

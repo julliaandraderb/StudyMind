@@ -15,7 +15,8 @@ Sistema de estudos: dashboard de desempenho, simulado com questões, flashcards,
 ## Tecnologias
 
 - **Backend:** Python + Flask
-- **Banco de dados:** MySQL 8 (biblioteca PyMySQL)
+- **Banco de dados:** MySQL 8 no computador ou PostgreSQL no [Supabase](https://supabase.com) (bibliotecas PyMySQL e psycopg)
+- **Hospedagem:** [Netlify](https://www.netlify.com) (páginas) + [Render](https://render.com) (servidor Python)
 - **Frontend:** HTML, CSS e JavaScript puro
 - **IA:** [Groq](https://console.groq.com) (nuvem) ou [Ollama](https://ollama.com) (local)
 
@@ -96,6 +97,47 @@ python study.py
 
 Abra **http://localhost:5000** no navegador e crie uma conta.
 
+## Publicar na internet (Netlify + Supabase + Render)
+
+O site publicado usa três serviços gratuitos, cada um com uma função:
+
+| Serviço | Função |
+|---|---|
+| **Supabase** | Banco de dados PostgreSQL na nuvem |
+| **Render** | Roda o servidor Python (`backend/study.py`) |
+| **Netlify** | Endereço do site: entrega as páginas e repassa o resto para o Render |
+
+```
+navegador → Netlify (CSS, JS, imagens) → Render (login, dashboard, chat) → Supabase (dados)
+```
+
+### 1. Banco de dados no Supabase
+
+1. Crie um projeto em [supabase.com](https://supabase.com). Guarde a **senha do banco** que você escolher.
+2. No projeto, abra **SQL Editor → New query**, cole o conteúdo de [`database/studymind-postgres.sql`](database/studymind-postgres.sql) e clique em **Run**.
+3. Clique em **Connect** (no topo) → **Session pooler** e copie o endereço `postgresql://...`. Troque `[YOUR-PASSWORD]` pela senha do banco. Esse é o seu `DATABASE_URL`.
+
+> Para levar as contas e o histórico do MySQL do computador para o Supabase, coloque a `DATABASE_URL` no `backend/.env` e rode `python database/migrar_mysql_para_postgres.py`.
+
+### 2. Servidor no Render
+
+1. Em [render.com](https://render.com), clique em **New → Blueprint** e escolha este repositório. O Render lê o arquivo [`render.yaml`](render.yaml).
+2. Preencha as variáveis pedidas: `DATABASE_URL` (do passo 1) e, se quiser, `GROQ_API_KEY`, `SMTP_USUARIO`, `SMTP_SENHA`, `GOOGLE_CLIENT_ID` e `GOOGLE_CLIENT_SECRET`. Deixe `SITE_URL` para o passo 4.
+3. Quando terminar, copie o endereço do servidor (ex.: `https://studymind.onrender.com`). Abrir `.../saude` deve mostrar `{"ok": true}`.
+
+### 3. Site no Netlify
+
+1. Em [app.netlify.com](https://app.netlify.com), clique em **Add new site → Import an existing project** e escolha este repositório. As configurações já vêm do [`netlify.toml`](netlify.toml).
+2. Em **Site configuration → Environment variables**, crie `BACKEND_URL` com o endereço do Render (passo 2).
+3. Em **Deploys**, clique em **Trigger deploy → Deploy site**.
+
+### 4. Ligando tudo
+
+1. No Render, preencha `SITE_URL` com o endereço do Netlify (ex.: `https://studymind.netlify.app`).
+2. Para o login com Google, cadastre no Google Cloud: `https://SEU-SITE.netlify.app/login/google/callback`.
+
+> **Plano gratuito do Render:** depois de 15 minutos sem uso, o servidor "dorme". O primeiro acesso depois disso pode demorar cerca de 1 minuto (o Netlify pode mostrar um erro; é só recarregar a página).
+
 ## Chat com IA sem a Groq (opcional)
 
 Sem `GROQ_API_KEY`, o chat usa o Ollama instalado no próprio computador (é mais lento):
@@ -134,13 +176,16 @@ backend/
   study.py              # servidor Flask: páginas, login e rotas da API
   .env.example          # modelo das configurações (copie para .env)
 database/
-  studymind.sql         # estrutura do banco de dados MySQL
+  studymind.sql         # estrutura do banco MySQL (computador)
+  studymind-postgres.sql # estrutura do banco PostgreSQL (Supabase)
+  migrar_mysql_para_postgres.py # copia os dados do MySQL para o Supabase
 frontend/
   html/                 # páginas: login, cadastro e sistema
   css/
     sistema.css         # estilos do sistema
     materias.css        # estilos dos guias de estudo
     tema-escuro.css     # cores do modo escuro
+    responsivo.css      # layout para celular e tablet
   js/
     sistema.js          # simulado, flashcards, tarefas e chat
     dashboard.js        # cartões do dashboard e "Revisar hoje"
@@ -151,7 +196,11 @@ frontend/
     materias-extras.js  # tópicos extras de todas as matérias
     guias.js            # monta as telas dos guias
     tema.js             # botão de modo escuro
+    menu-mobile.js      # menu ☰ no celular
 requirements.txt        # bibliotecas do Python
+netlify.toml            # configuração do Netlify
+netlify-build.sh        # liga o Netlify ao servidor do Render
+render.yaml             # configuração do servidor no Render
 ```
 
 ## Banco de dados
