@@ -1,0 +1,28 @@
+# Mantém o servidor do Render acordado.
+# No plano grátis, o Render "dorme" depois de 15 minutos sem visitas.
+# Esta tarefa do GitHub visita a rota /saude a cada 10 minutos para isso não acontecer.
+name: Manter o site acordado
+
+on:
+  schedule:
+    - cron: "*/10 * * * *"   # a cada 10 minutos
+  workflow_dispatch:         # permite rodar na mão, pela aba Actions do GitHub
+
+jobs:
+  visitar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Visitar o servidor
+        run: |
+          # Tenta até 3 vezes (se o servidor estiver dormindo, a primeira pode demorar)
+          for tentativa in 1 2 3; do
+            if curl -fsS --max-time 90 https://studymind-3bcn.onrender.com/saude; then
+              echo ""
+              echo "Servidor acordado."
+              exit 0
+            fi
+            echo "Tentativa $tentativa falhou, tentando de novo..."
+            sleep 20
+          done
+          exit 1
