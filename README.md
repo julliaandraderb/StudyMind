@@ -123,7 +123,7 @@ navegador → Netlify (CSS, JS, imagens) → Render (login, dashboard, chat) →
 
 1. Em [render.com](https://render.com), clique em **New → Blueprint** e escolha este repositório. O Render lê o arquivo [`render.yaml`](render.yaml).
 2. Preencha as variáveis pedidas: `DATABASE_URL` (do passo 1) e, se quiser, `GROQ_API_KEY`, `SMTP_USUARIO`, `SMTP_SENHA`, `GOOGLE_CLIENT_ID` e `GOOGLE_CLIENT_SECRET`. Deixe `SITE_URL` para o passo 4.
-3. Quando terminar, copie o endereço do servidor (ex.: `https://studymind.onrender.com`). Abrir `.../saude` deve mostrar `{"ok": true}`.
+3. Quando terminar, copie o endereço do servidor (ex.: `https://studymind.onrender.com`). Abrir `.../saude` deve mostrar `{"banco": true, "ok": true}` (`"banco": false` quer dizer que o servidor não conseguiu falar com o banco).
 
 ### 3. Site no Netlify
 

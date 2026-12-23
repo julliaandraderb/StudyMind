@@ -198,7 +198,23 @@ def conferir_conta_da_sessao():
 
 @app.route("/saude")
 def saude():
-    return jsonify({"ok": True})
+    # Faz uma consulta simples no banco: assim a visita a cada 10 minutos também mantém
+    # o Supabase ativo (no plano grátis ele pausa o projeto depois de dias sem uso).
+    # Responde sempre 200 para o Render não achar que o servidor caiu quando só o banco falha.
+    try:
+        conexao = conectar_banco()
+        try:
+            cursor = conexao.cursor()
+            cursor.execute("SELECT 1")
+            cursor.fetchone()
+        finally:
+            conexao.close()
+        banco_ok = True
+    except Exception as erro:
+        print("ERRO NO BANCO (saude):", erro)
+        banco_ok = False
+
+    return jsonify({"ok": True, "banco": banco_ok})
 
 
 # ==============================

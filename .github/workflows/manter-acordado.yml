@@ -1,6 +1,7 @@
 # Mantém o servidor do Render acordado.
 # No plano grátis, o Render "dorme" depois de 15 minutos sem visitas.
 # Esta tarefa do GitHub visita a rota /saude a cada 10 minutos para isso não acontecer.
+# A visita também consulta o banco, para o Supabase não pausar o projeto por falta de uso.
 name: Manter o site acordado
 
 on:
@@ -16,10 +17,13 @@ jobs:
       - name: Visitar o servidor
         run: |
           # Tenta até 3 vezes (se o servidor estiver dormindo, a primeira pode demorar)
+          # A rota /saude também consulta o banco, o que mantém o Supabase ativo.
+          # Se o banco não responder, a tarefa falha e o GitHub manda um e-mail avisando.
           for tentativa in 1 2 3; do
-            if curl -fsS --max-time 90 https://studymind-3bcn.onrender.com/saude; then
-              echo ""
-              echo "Servidor acordado."
+            resposta=$(curl -fsS --max-time 90 https://studymind-3bcn.onrender.com/saude) || resposta=""
+            echo "$resposta"
+            if echo "$resposta" | grep -q '"banco": *true'; then
+              echo "Servidor e banco acordados."
               exit 0
             fi
             echo "Tentativa $tentativa falhou, tentando de novo..."
